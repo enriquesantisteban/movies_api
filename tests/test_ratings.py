@@ -1,35 +1,68 @@
 # tests/test_ratings.py
+import pytest
+import uuid
+from fastapi.testclient import TestClient
+from app.main import app
 
-def test_rate_movie_requires_auth(client):
-    """Intentar valorar sin token → debe fallar"""
-    response = client.post("/movies/1/rate", json={
-        "rating": 8,
-        "comment": "Muy buena"
-    })
-    assert response.status_code == 401
+client = TestClient(app)
+TEST_MOVIE_ID = 1  # Usamos la película del fixture fake_movies
 
-def test_rate_movie_with_auth(client):
-    """Registrar usuario, login y valorar película"""
-    # 1️⃣ Registrar
-    client.post("/register", json={"username": "rateuser", "password": "1234"})
+@pytest.fixture(scope="session")
+def auth_token():
+    """Crea un usuario de prueba y devuelve token mockeado"""
+    random_suffix = uuid.uuid4().hex[:6]
+    test_user = {"username": f"rateuser_{random_suffix}", "password": "1234"}
 
-    # 2️⃣ Login
+    # Registrar usuario
+    client.post("/register", json=test_user)
+    # Hacer login
     login_resp = client.post(
         "/login",
-        data={"username": "rateuser", "password": "1234"},
-        headers={"Content-Type": "application/x-www-form-urlencoded"}
+        data={"username": test_user["username"], "password": test_user["password"]}
     )
-    if login_resp.status_code != 200:
-        pytest.skip("No se puede loguear, saltando test de rating")
-
     token = login_resp.json()["access_token"]
-    headers = {"Authorization": f"Bearer {token}"}
+    yield token
 
-    # 3️⃣ Valorar película id=1
-    resp = client.post(
-        "/movies/1/rate",
+
+def test_rate_movie_requires_auth():
+    """Intentar valorar sin token → debe fallar 401"""
+    response = client.post(
+        f"/movies/{TEST_MOVIE_ID}/rate",
+        json={"rating": 8, "comment": "Muy buena"}
+    )
+    assert response.status_code == 401
+
+
+def test_rate_movie_with_auth(auth_token):
+    """Valorar película con token válido → 201"""
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    response = client.post(
+        f"/movies/{TEST_MOVIE_ID}/rate",
         json={"rating": 9, "comment": "Excelente"},
         headers=headers
     )
-    # Puede fallar si película 1 no existe
-    assert resp.status_code in (201, 404)
+    assert response.status_code == 201
+    assert response.json()["message"] == "Valoración guardada exitosamente"
+
+
+def test_rate_movie_invalid_rating(auth_token):
+    """Intentar rating fuera de rango → 422"""
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    for invalid in [-5, 15]:
+        response = client.post(
+            f"/movies/{TEST_MOVIE_ID}/rate",
+            json={"rating": invalid, "comment": "Inválido"},
+            headers=headers
+        )
+        assert response.status_code == 422
+
+
+def test_rate_movie_nonexistent(auth_token):
+    """Intentar valorar película inexistente → 404"""
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    response = client.post(
+        "/movies/99999/rate",
+        json={"rating": 5, "comment": "Prueba"},
+        headers=headers
+    )
+    assert response.status_code == 404

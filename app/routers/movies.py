@@ -8,20 +8,11 @@ from app.core.responses import PrettyJSONResponse
 router = APIRouter(prefix="/movies", tags=["Movies"])
 
 
-@router.get("/", response_class=PrettyJSONResponse)
-def movies(
-    page: int = Query(1, ge=1),
-    per_page: int = Query(10, ge=1, le=100)
-):
-    service = ListMoviesService(PandasMovieRepository())
-    movies = service.execute(page, per_page)
+def movies(page: int = 1, per_page: int = 10, db=None):
+    return get_movies_paginated(page, per_page, db)
 
-    return [
-        {
-            "id": m.id,
-            "title": m.title,
-            "genre": m.genre,
-            "overview": m.overview
-        }
-        for m in movies
-    ]
+def movie_details(movie_id: int, db=None):
+    movie = get_movie_by_id(movie_id, db)
+    if movie is None:
+        raise HTTPException(status_code=404, detail="Película no existe")
+    return movie
